@@ -9,6 +9,10 @@
 - A `check_for_updates` setting and Settings toggle.
 - A 24-hour update-check cache.
 
+### Changed
+
+- `make install` now installs to `~/.local/bin` by default, and `make link` can add a `/usr/local/bin` symlink for `PATH`.
+
 ### Security
 
 - Release downloads are restricted to HTTPS, size-limited, and verified against the published `SHA256SUMS` before installation.
