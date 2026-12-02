@@ -33,15 +33,15 @@ var (
 
 // Asset is a downloadable release asset.
 type Asset struct {
-	Name string
-	URL  string
-	Size int64
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Size int64  `json:"size"`
 }
 
 // Release describes a published stable GitHub release.
 type Release struct {
-	Tag    string
-	Assets []Asset
+	Tag    string  `json:"tag"`
+	Assets []Asset `json:"assets"`
 }
 
 // Options configures a Client. Zero values select production defaults.

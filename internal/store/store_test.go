@@ -20,6 +20,7 @@ func TestConfigLoadSave(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Volume = 42
 	cfg.PodcastRefreshInterval = 30
+	cfg.CheckForUpdates = false
 	if err := SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +37,41 @@ func TestConfigLoadSave(t *testing.T) {
 	}
 	if loaded.PodcastBrowser != "itunes" {
 		t.Fatalf("expected browser itunes, got %q", loaded.PodcastBrowser)
+	}
+	if loaded.CheckForUpdates {
+		t.Fatal("expected check_for_updates false")
+	}
+}
+
+func TestConfigCheckForUpdatesDefault(t *testing.T) {
+	setConfigDir(t)
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.CheckForUpdates {
+		t.Fatal("expected check_for_updates to default to true")
+	}
+}
+
+func TestConfigMissingFieldsKeepDefaults(t *testing.T) {
+	setConfigDir(t)
+	if err := os.MkdirAll(ConfigDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ConfigPath(), []byte("volume: 10\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Volume != 10 {
+		t.Fatalf("expected volume 10, got %d", cfg.Volume)
+	}
+	if !cfg.CheckForUpdates {
+		t.Fatal("expected check_for_updates to default to true")
 	}
 }
 

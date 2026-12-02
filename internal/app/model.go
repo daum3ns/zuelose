@@ -907,6 +907,8 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m.cycleThemeMode()
 			case 6:
 				return m.cycleTheme()
+			case 7:
+				return m.toggleUpdateChecks()
 			}
 			return m, nil
 		case "esc":
@@ -1893,7 +1895,7 @@ func (m model) renderPodcastContinueListening(height, width int) string {
 }
 
 func (m model) settingsCount() int {
-	return 7
+	return 8
 }
 
 func (m model) renderSettings(height, width int) string {
@@ -1905,6 +1907,7 @@ func (m model) renderSettings(height, width int) string {
 		fmt.Sprintf("Podcast browser:   %s", m.config.PodcastBrowser),
 		fmt.Sprintf("Theme mode:        %s", m.config.ThemeMode),
 		fmt.Sprintf("Theme:             %s", m.config.Theme),
+		fmt.Sprintf("Check for updates: %s", onOff(m.config.CheckForUpdates)),
 	}
 	lines := []string{ui.CategoryStyle.Render("Settings"), ""}
 	for i, l := range labels {
@@ -2016,6 +2019,22 @@ func (m model) cycleTheme() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m model) toggleUpdateChecks() (tea.Model, tea.Cmd) {
+	m.config.CheckForUpdates = !m.config.CheckForUpdates
+	m.editingSetting = false
+	if err := store.SaveConfig(m.config); err != nil {
+		m.errMsg = err.Error()
+	}
+	return m, nil
+}
+
+func onOff(enabled bool) string {
+	if enabled {
+		return "on"
+	}
+	return "off"
+}
+
 func (m model) saveSettingValue() (tea.Model, tea.Cmd) {
 	val := strings.TrimSpace(m.settingInput.Value())
 	switch m.settingsCursor {
@@ -2054,6 +2073,7 @@ func (m model) renderSettingsDialog() string {
 		"API host",
 		"Default volume (0-100)",
 		"Refresh interval (minutes, min 5)",
+		"",
 		"",
 		"",
 		"",

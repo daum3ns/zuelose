@@ -185,8 +185,8 @@ func TestBuildContinueListeningItems(t *testing.T) {
 
 func TestSettingsCount(t *testing.T) {
 	m := model{}
-	if m.settingsCount() != 7 {
-		t.Fatalf("expected 7 settings, got %d", m.settingsCount())
+	if m.settingsCount() != 8 {
+		t.Fatalf("expected 8 settings, got %d", m.settingsCount())
 	}
 }
 
@@ -226,6 +226,37 @@ func TestThemeCycleRespectsMode(t *testing.T) {
 	}
 	if m.editingSetting {
 		t.Fatal("expected no editor popup for theme")
+	}
+}
+
+func TestUpdateChecksToggle(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m = activate(m, viewSettings)
+	m.focus = focusList
+	m.settingsCursor = 7
+	if !m.config.CheckForUpdates {
+		t.Fatal("expected update checks to start enabled")
+	}
+
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.config.CheckForUpdates {
+		t.Fatal("expected update checks to be disabled")
+	}
+	if m.editingSetting {
+		t.Fatal("expected no editor popup for the update toggle")
+	}
+
+	cfg, err := store.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() error: %v", err)
+	}
+	if cfg.CheckForUpdates {
+		t.Fatal("expected disabled update checks to be saved")
+	}
+
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.config.CheckForUpdates {
+		t.Fatal("expected update checks to be re-enabled")
 	}
 }
 
