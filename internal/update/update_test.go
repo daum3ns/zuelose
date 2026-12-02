@@ -141,6 +141,28 @@ func TestCheckDismissedVersion(t *testing.T) {
 	}
 }
 
+func TestCheckBypassIgnoresDismissedVersion(t *testing.T) {
+	fixture := newCheckFixture(t, releaseHandler("v0.2.0"))
+	path := filepath.Join(t.TempDir(), "update.json")
+	release := Release{Tag: "v0.2.0", Assets: standardAssets("0.2.0")}
+	saveTestCache(t, path, Cache{
+		CheckedAt:        fixedNow,
+		Latest:           &release,
+		DismissedVersion: "v0.2.0",
+	})
+
+	got, err := newChecker(fixture, path).Check(context.Background(), "v0.1.0", true)
+	if err != nil {
+		t.Fatalf("Check() error: %v", err)
+	}
+	if got.Tag != "v0.2.0" {
+		t.Fatalf("Check() = %q, want v0.2.0", got.Tag)
+	}
+	if n := fixture.requests.Load(); n != 1 {
+		t.Fatalf("requests = %d, want 1", n)
+	}
+}
+
 func TestCheckBypassesCache(t *testing.T) {
 	fixture := newCheckFixture(t, releaseHandler("v0.3.0"))
 	path := filepath.Join(t.TempDir(), "update.json")

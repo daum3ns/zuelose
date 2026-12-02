@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/daum3ns/zuelose/internal/podcast"
 	"github.com/daum3ns/zuelose/internal/store"
 	"github.com/daum3ns/zuelose/internal/ui"
+	"github.com/daum3ns/zuelose/internal/update"
 )
 
 type fakePlayer struct {
@@ -61,6 +63,37 @@ type fakeRadio struct {
 
 func (f *fakeRadio) Search(ctx context.Context, name string, limit int) ([]store.Station, error) {
 	return f.results, nil
+}
+
+type fakeUpdater struct {
+	release       update.Release
+	checkErr      error
+	installed     string
+	installErr    error
+	dismissed     string
+	progress      []update.Progress
+	checkCalled   bool
+	installCalled bool
+	bypass        bool
+}
+
+func (f *fakeUpdater) Check(ctx context.Context, current string, bypassCache bool) (update.Release, error) {
+	f.checkCalled = true
+	f.bypass = bypassCache
+	return f.release, f.checkErr
+}
+
+func (f *fakeUpdater) Dismiss(version string) error {
+	f.dismissed = version
+	return nil
+}
+
+func (f *fakeUpdater) Install(ctx context.Context, release update.Release, goos, goarch string, progress func(update.Progress)) (string, error) {
+	f.installCalled = true
+	for _, p := range f.progress {
+		progress(p)
+	}
+	return f.installed, f.installErr
 }
 
 func newTestModel(t *testing.T) (model, *fakePlayer, *fakeRadio) {
@@ -257,6 +290,195 @@ func TestUpdateChecksToggle(t *testing.T) {
 	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !m.config.CheckForUpdates {
 		t.Fatal("expected update checks to be re-enabled")
+	}
+}
+
+func TestShouldCheckForUpdates(t *testing.T) {
+	updater := &fakeUpdater{}
+	tests := []struct {
+		name    string
+		enabled bool
+		current string
+		updater UpdateService
+		want    bool
+	}{
+		{name: "release enabled", enabled: true, current: "v0.1.0", updater: updater, want: true},
+		{name: "disabled", enabled: false, current: "v0.1.0", updater: updater},
+		{name: "development build", enabled: true, current: "dev", updater: updater},
+		{name: "git describe build", enabled: true, current: "v0.1.0-3-g5f020d3", updater: updater},
+		{name: "missing updater", enabled: true, current: "v0.1.0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldCheckForUpdates(tt.enabled, tt.current, tt.updater); got != tt.want {
+				t.Fatalf("shouldCheckForUpdates() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAutoUpdateCheckCmdSkippedWhenDisabled(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m.config.CheckForUpdates = false
+	if cmd := m.autoUpdateCheckCmd(); cmd != nil {
+		t.Fatal("expected no update check when disabled")
+	}
+}
+
+func TestUpdateCheckShowsPrompt(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+
+	if !m.updatePromptVisible() {
+		t.Fatal("expected the update prompt to be visible")
+	}
+	if view := m.View(); !strings.Contains(view, "Update available") || !strings.Contains(view, "v0.2.0") {
+		t.Fatalf("view does not contain the update prompt:\n%s", view)
+	}
+}
+
+func TestUpdateCheckFailureIsSilent(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m = updateModel(m, updateCheckMsg{err: errors.New("network down")})
+
+	if m.updateRelease != nil || m.updatePromptVisible() {
+		t.Fatal("expected a failed check to stay silent")
+	}
+}
+
+func TestUpdatePromptDeferredWhileModalOpen(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m.help = true
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+
+	if m.updatePromptVisible() {
+		t.Fatal("expected the prompt to wait for the help overlay")
+	}
+	m.help = false
+	if !m.updatePromptVisible() {
+		t.Fatal("expected the prompt after the help overlay closed")
+	}
+}
+
+func TestUpdatePromptWaitsForDimensions(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m.width = 0
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+
+	if m.updatePromptVisible() {
+		t.Fatal("expected the prompt to wait for terminal dimensions")
+	}
+	m = updateModel(m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	if !m.updatePromptVisible() {
+		t.Fatal("expected the prompt after dimensions arrived")
+	}
+}
+
+func TestUpdateDismissRecordsVersion(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	updater := &fakeUpdater{}
+	m.updater = updater
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEsc})
+
+	if updater.dismissed != "v0.2.0" {
+		t.Fatalf("dismissed = %q, want v0.2.0", updater.dismissed)
+	}
+	if m.updateRelease != nil || m.updatePromptVisible() {
+		t.Fatal("expected the prompt to close after dismissing")
+	}
+}
+
+func TestUpdateInstallFlow(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
+
+	if m.updatePhase != updateInstalling {
+		t.Fatalf("phase = %v, want installing", m.updatePhase)
+	}
+	if m.updateProgressCh == nil || m.updateDoneCh == nil {
+		t.Fatal("expected install channels to be created")
+	}
+
+	m = updateModel(m, updateProgressMsg{progress: update.Progress{Stage: update.StageDownloading, Downloaded: 50, Total: 100}})
+	if view := m.View(); !strings.Contains(view, "Downloading... 50%") {
+		t.Fatalf("view does not show download progress:\n%s", view)
+	}
+
+	m = updateModel(m, updateFinishedMsg{version: "v0.2.0"})
+	if m.updatePhase != updateInstalled {
+		t.Fatalf("phase = %v, want installed", m.updatePhase)
+	}
+	if view := m.View(); !strings.Contains(view, "Update installed") || !strings.Contains(view, "Restart zuelose") {
+		t.Fatalf("view does not show the installed message:\n%s", view)
+	}
+
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.updatePhase != updateIdle || m.updateRelease != nil {
+		t.Fatal("expected the installed dialog to close")
+	}
+}
+
+func TestUpdateInstallFailure(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = updateModel(m, updateFinishedMsg{err: errors.New("disk full")})
+
+	if m.updatePhase != updateFailed {
+		t.Fatalf("phase = %v, want failed", m.updatePhase)
+	}
+	if view := m.View(); !strings.Contains(view, "Update failed") || !strings.Contains(view, "disk full") {
+		t.Fatalf("view does not show the failure:\n%s", view)
+	}
+}
+
+func TestUpdateInstallCommand(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	updater := &fakeUpdater{
+		installed: "v0.2.0",
+		progress: []update.Progress{
+			{Stage: update.StageDownloading, Downloaded: 10, Total: 100},
+			{Stage: update.StageVerifying},
+			{Stage: update.StageInstalling},
+		},
+	}
+	m.updater = updater
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+
+	updated, cmd := m.beginUpdateInstall()
+	m = updated.(model)
+	if cmd == nil {
+		t.Fatal("expected an install command")
+	}
+
+	for i := 0; i < 10; i++ {
+		msg := cmd()
+		if finished, ok := msg.(updateFinishedMsg); ok {
+			m = updateModel(m, finished)
+			break
+		}
+		m = updateModel(m, msg)
+		cmd = waitForUpdateCmd(m.updateProgressCh, m.updateDoneCh)
+		if cmd == nil {
+			t.Fatal("lost the install wait command")
+		}
+	}
+
+	if !updater.installCalled {
+		t.Fatal("install was not called")
+	}
+	if m.updatePhase != updateInstalled || m.updateVersion != "v0.2.0" {
+		t.Fatalf("phase = %v, version = %q", m.updatePhase, m.updateVersion)
 	}
 }
 

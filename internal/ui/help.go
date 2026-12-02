@@ -81,6 +81,11 @@ Dialogs
   Tab            Complete category (save favourite)
   r / s          Resume / restart (resume prompt)
 
+Updates
+  Enter / y      Install available update
+  Esc / n / l    Postpone until a newer release
+  Enter          Close the result message
+
 Help navigation
   ↑ / ↓ or j/k   Scroll one line
   PgUp / PgDn    Scroll one page

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Automatic update checks for stable release builds, with an explicit install prompt, checksum verification, and atomic executable replacement.
+- `zuelose update` and `zuelose update --check` commands.
+- A `check_for_updates` setting and Settings toggle.
+- A 24-hour update-check cache.
+
+### Security
+
+- Release downloads are restricted to HTTPS, size-limited, and verified against the published `SHA256SUMS` before installation.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added

@@ -112,6 +112,21 @@ git push origin v1.2.3
 
 The release workflow fails if the tag is invalid or its changelog section is missing or empty.
 
+## Updates
+
+Release builds check GitHub for a newer stable release once per day on startup. Nothing is installed without confirmation: when an update is available, Zuelose shows the new version and asks whether to install it. Choosing **Later** postpones that version until a newer release appears.
+
+Automatic checks run only for stable release builds (`vX.Y.Z`) on Linux and macOS, amd64 and arm64. Local builds such as `v0.1.0-3-g5f020d3` or `dev` never replace themselves. Checks can be turned off in Settings or in the config file.
+
+```bash
+./zuelose update --check   # report whether an update is available, bypassing the cache
+./zuelose update           # check, then ask before installing
+```
+
+Downloads are verified against the release's `SHA256SUMS` before extraction, and the executable is replaced atomically. The previous binary remains in place if any step fails. Restart Zuelose after a successful update.
+
+Check results are cached for 24 hours under the platform user cache directory, for example `~/.cache/zuelose/update.json`.
+
 ## Continuous integration
 
 GitHub Actions builds and tests every push and pull request. Pull requests also run `govulncheck`. To run the same vulnerability scan locally:
@@ -133,6 +148,7 @@ podcast_refresh_interval: 60
 podcast_browser: itunes
 theme: tokyo-night
 theme_mode: dark
+check_for_updates: true
 ```
 
 Favourites, subscriptions, and episode progress are saved automatically in the same directory.
@@ -199,6 +215,13 @@ In the podcast preview, `Enter` plays the selected episode, `a` subscribes, `/` 
 |-----|--------|
 | `Enter` / `e` | Edit or cycle setting |
 | `Esc` | Focus sidebar |
+
+### Updates
+
+| Key | Action |
+|-----|--------|
+| `Enter` / `y` | Install the available update |
+| `Esc` / `n` / `l` | Postpone until a newer release |
 
 ## Dependencies
 

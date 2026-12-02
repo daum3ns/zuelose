@@ -53,12 +53,17 @@ func (c *Checker) Check(ctx context.Context, current string, bypassCache bool) (
 	now := c.now()
 	cachePath := c.cachePath()
 	cache, _ := LoadCache(cachePath)
+	dismissed := cache.DismissedVersion
+	if bypassCache {
+		// Manual checks report a release even if the user postponed it.
+		dismissed = ""
+	}
 
 	if !bypassCache && cache.Fresh(now, c.ttl()) {
 		if cache.Latest == nil {
 			return Release{}, ErrNoUpdate
 		}
-		return c.selectRelease(*cache.Latest, current, cache.DismissedVersion, goos, goarch)
+		return c.selectRelease(*cache.Latest, current, dismissed, goos, goarch)
 	}
 
 	release, err := c.client().Latest(ctx)
@@ -76,7 +81,7 @@ func (c *Checker) Check(ctx context.Context, current string, bypassCache bool) (
 	cache.Latest = &release
 	_ = SaveCache(cachePath, cache)
 
-	return c.selectRelease(release, current, cache.DismissedVersion, goos, goarch)
+	return c.selectRelease(release, current, dismissed, goos, goarch)
 }
 
 func (c *Checker) selectRelease(release Release, current, dismissed, goos, goarch string) (Release, error) {
