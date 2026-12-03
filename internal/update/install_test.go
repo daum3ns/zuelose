@@ -135,6 +135,70 @@ func TestInstallReplacesExecutable(t *testing.T) {
 	}
 }
 
+func TestInstallReplacesSymlinkTarget(t *testing.T) {
+	fixture := newReleaseFixture(t, "new binary", "")
+
+	targetDir := t.TempDir()
+	realTarget := filepath.Join(targetDir, "zuelose-real")
+	if err := os.WriteFile(realTarget, []byte("old binary"), 0o750); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "zuelose")
+	if err := os.Symlink(realTarget, link); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+
+	installer := &Installer{HTTPClient: fixture.server.Client(), Target: link}
+	version, err := installer.Install(context.Background(), fixture.release, "linux", "amd64")
+	if err != nil {
+		t.Fatalf("Install() error: %v", err)
+	}
+	if version != "v0.2.0" {
+		t.Fatalf("Install() version = %q, want %q", version, "v0.2.0")
+	}
+
+	if got := readFile(t, realTarget); got != "new binary" {
+		t.Fatalf("symlink target content = %q, want %q", got, "new binary")
+	}
+	info, err := os.Stat(realTarget)
+	if err != nil {
+		t.Fatalf("stat symlink target: %v", err)
+	}
+	if info.Mode().Perm() != 0o750 {
+		t.Fatalf("symlink target mode = %o, want 750", info.Mode().Perm())
+	}
+
+	linkInfo, err := os.Lstat(link)
+	if err != nil {
+		t.Fatalf("stat symlink: %v", err)
+	}
+	if linkInfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("install replaced the symlink itself")
+	}
+	resolved, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("read symlink: %v", err)
+	}
+	if resolved != realTarget {
+		t.Fatalf("symlink target = %q, want %q", resolved, realTarget)
+	}
+
+	assertOnlyTarget(t, realTarget)
+	entries, err := os.ReadDir(linkDir)
+	if err != nil {
+		t.Fatalf("read symlink directory: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(link) {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("unexpected symlink directory contents: %v", names)
+	}
+}
+
 func TestInstallChecksumMismatchLeavesTargetUntouched(t *testing.T) {
 	badChecksums := strings.Repeat("c", 64) + "  zuelose_0.2.0_linux_amd64.tar.gz\n"
 	fixture := newReleaseFixture(t, "new binary", badChecksums)
