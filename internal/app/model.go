@@ -739,12 +739,17 @@ func (m model) updateUpdateDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.updatePhase {
 	case updateInstalling:
 		return m, nil
-	case updateInstalled, updateFailed:
+	case updateInstalled:
 		if k == "enter" || k == "esc" || k == "q" {
-			m.updatePhase = updateIdle
-			m.updateRelease = nil
-			m.updateVersion = ""
-			m.updateErr = ""
+			m.closeUpdateDialog()
+		}
+		return m, nil
+	case updateFailed:
+		switch k {
+		case "r":
+			return m.beginUpdateInstall()
+		case "enter", "esc", "q":
+			m.closeUpdateDialog()
 		}
 		return m, nil
 	}
@@ -777,7 +782,16 @@ func (m model) beginUpdateInstall() (tea.Model, tea.Cmd) {
 	m.updateProgress = update.Progress{Stage: update.StageDownloading}
 	m.updateProgressCh = progressCh
 	m.updateDoneCh = doneCh
+	m.updateErr = ""
+	m.updateVersion = ""
 	return m, startUpdateInstallCmd(m.updater, release, progressCh, doneCh)
+}
+
+func (m *model) closeUpdateDialog() {
+	m.updatePhase = updateIdle
+	m.updateRelease = nil
+	m.updateVersion = ""
+	m.updateErr = ""
 }
 
 func (m model) updateProgressText() string {
@@ -810,7 +824,7 @@ func (m model) renderUpdateDialog() string {
 	case updateFailed:
 		content = ui.CategoryStyle.Render("Update failed") + "\n\n" +
 			m.updateErr + "\n\n" +
-			ui.MutedStyle.Render("Enter: close")
+			ui.MutedStyle.Render("r: retry  •  Enter / Esc: close")
 	default:
 		tag := ""
 		if m.updateRelease != nil {

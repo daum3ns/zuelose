@@ -437,8 +437,36 @@ func TestUpdateInstallFailure(t *testing.T) {
 	if m.updatePhase != updateFailed {
 		t.Fatalf("phase = %v, want failed", m.updatePhase)
 	}
-	if view := m.View(); !strings.Contains(view, "Update failed") || !strings.Contains(view, "disk full") {
-		t.Fatalf("view does not show the failure:\n%s", view)
+	if view := m.View(); !strings.Contains(view, "Update failed") || !strings.Contains(view, "disk full") || !strings.Contains(view, "r: retry") {
+		t.Fatalf("view does not show the failure and retry hint:\n%s", view)
+	}
+}
+
+func TestUpdateFailedInstallCanRetry(t *testing.T) {
+	m, _, _ := newTestModel(t)
+	m.updater = &fakeUpdater{}
+	m = updateModel(m, updateCheckMsg{release: update.Release{Tag: "v0.2.0"}})
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = updateModel(m, updateFinishedMsg{err: errors.New("disk full")})
+
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	if m.updatePhase != updateInstalling {
+		t.Fatalf("phase = %v, want installing after retry", m.updatePhase)
+	}
+	if m.updateRelease == nil || m.updateRelease.Tag != "v0.2.0" {
+		t.Fatalf("release lost after retry: %+v", m.updateRelease)
+	}
+	if m.updateErr != "" {
+		t.Fatalf("error not cleared after retry: %q", m.updateErr)
+	}
+	if m.updateProgressCh == nil || m.updateDoneCh == nil {
+		t.Fatal("expected install channels after retry")
+	}
+
+	m = updateModel(m, updateFinishedMsg{err: errors.New("still failing")})
+	m = updateModel(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.updatePhase != updateIdle || m.updateRelease != nil {
+		t.Fatal("expected the failed dialog to close on Enter")
 	}
 }
 

@@ -251,6 +251,7 @@ In the podcast preview, `Enter` plays the selected episode, `a` subscribes, `/` 
 | Key | Action |
 |-----|--------|
 | `Enter` / `y` | Install the available update |
+| `r` | Retry a failed installation |
 | `Esc` / `n` / `l` | Postpone until a newer release |
 
 ## Dependencies

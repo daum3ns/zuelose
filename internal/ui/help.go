@@ -83,6 +83,7 @@ Dialogs
 
 Updates
   Enter / y      Install available update
+  r              Retry a failed installation
   Esc / n / l    Postpone until a newer release
   Enter          Close the result message
 

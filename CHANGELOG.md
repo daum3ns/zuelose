@@ -4,7 +4,7 @@
 
 ### Added
 
-- Automatic update checks for stable release builds, with an explicit install prompt, checksum verification, and atomic executable replacement.
+- Automatic update checks for stable release builds, with an explicit install prompt, checksum verification, atomic executable replacement, and retry after a failed installation.
 - `zuelose update` and `zuelose update --check` commands.
 - A `check_for_updates` setting and Settings toggle.
 - A 24-hour update-check cache.
