@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ import (
 	"github.com/daum3ns/zuelose/internal/radio"
 	"github.com/daum3ns/zuelose/internal/store"
 	"github.com/daum3ns/zuelose/internal/ui"
+	"github.com/daum3ns/zuelose/internal/update"
+	"github.com/daum3ns/zuelose/internal/version"
 )
 
 func init() {
@@ -70,6 +73,36 @@ type Player interface {
 // RadioClient searches for radio stations.
 type RadioClient interface {
 	Search(ctx context.Context, name string, limit int) ([]store.Station, error)
+}
+
+// UpdateService checks for, postpones, and installs releases.
+type UpdateService interface {
+	Check(ctx context.Context, current string, bypassCache bool) (update.Release, error)
+	Dismiss(version string) error
+	Install(ctx context.Context, release update.Release, goos, goarch string, progress func(update.Progress)) (string, error)
+}
+
+type updatePhase int
+
+const (
+	updateIdle updatePhase = iota
+	updateInstalling
+	updateInstalled
+	updateFailed
+)
+
+type updateCheckMsg struct {
+	release update.Release
+	err     error
+}
+
+type updateProgressMsg struct {
+	progress update.Progress
+}
+
+type updateFinishedMsg struct {
+	version string
+	err     error
 }
 
 type searchMsg struct {
@@ -147,6 +180,16 @@ type model struct {
 	editingSetting bool
 	settingInput   textinput.Model
 
+	// Updates.
+	updater          UpdateService
+	updatePhase      updatePhase
+	updateRelease    *update.Release
+	updateProgress   update.Progress
+	updateVersion    string
+	updateErr        string
+	updateProgressCh chan update.Progress
+	updateDoneCh     chan updateFinishedMsg
+
 	// Playback state.
 	status         player.StatusMsg
 	currentFeed    *podcast.Feed
@@ -205,6 +248,7 @@ func NewModel(cfg store.Config, favs store.Favourites, mpv Player, client RadioC
 		saveCat:         sc,
 		catInput:        ci,
 		settingInput:    si,
+		updater:         &update.Service{},
 	}
 	m.podcasts, _ = store.LoadPodcasts()
 	m.list.Items = m.buildStationItems()
@@ -223,6 +267,9 @@ func (m model) Init() tea.Cmd {
 		cmds = append(cmds, m.refreshPodcastsCmd())
 	}
 	cmds = append(cmds, m.podcastRefreshTickCmd())
+	if cmd := m.autoUpdateCheckCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -376,6 +423,34 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case podcastRefreshTickMsg:
 		return m, tea.Batch(m.refreshPodcastsCmd(), m.podcastRefreshTickCmd())
 
+	case updateCheckMsg:
+		if msg.err != nil || !m.config.CheckForUpdates {
+			// Check failures stay silent; the next session tries again.
+			return m, nil
+		}
+		m.updateRelease = &msg.release
+		m.updatePhase = updateIdle
+		return m, nil
+
+	case updateProgressMsg:
+		m.updateProgress = msg.progress
+		if m.updatePhase == updateInstalling {
+			return m, waitForUpdateCmd(m.updateProgressCh, m.updateDoneCh)
+		}
+		return m, nil
+
+	case updateFinishedMsg:
+		m.updateProgressCh = nil
+		m.updateDoneCh = nil
+		if msg.err != nil {
+			m.updatePhase = updateFailed
+			m.updateErr = msg.err.Error()
+		} else {
+			m.updatePhase = updateInstalled
+			m.updateVersion = msg.version
+		}
+		return m, nil
+
 	case tea.KeyMsg:
 		if m.help {
 			return m.updateHelp(msg)
@@ -394,6 +469,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.resumePrompt != nil {
 			return m.updateResumePrompt(msg)
+		}
+		if m.updateDialogVisible() {
+			return m.updateUpdateDialog(msg)
 		}
 		return m.updateNormal(msg)
 	}
@@ -462,6 +540,11 @@ func (m model) View() string {
 
 	if m.resumePrompt != nil {
 		dialog := m.renderResumePrompt()
+		screen = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, dialog)
+	}
+
+	if m.updateDialogVisible() {
+		dialog := m.renderUpdateDialog()
 		screen = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, dialog)
 	}
 
@@ -574,7 +657,194 @@ func blinkCmd() tea.Cmd {
 	})
 }
 
+func shouldCheckForUpdates(enabled bool, current string, updater UpdateService) bool {
+	return enabled && updater != nil && update.IsReleaseVersion(current)
+}
+
+func (m model) autoUpdateCheckCmd() tea.Cmd {
+	current := version.String()
+	if !shouldCheckForUpdates(m.config.CheckForUpdates, current, m.updater) {
+		return nil
+	}
+	return checkForUpdateCmd(m.updater, current)
+}
+
+func checkForUpdateCmd(updater UpdateService, current string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		release, err := updater.Check(ctx, current, false)
+		return updateCheckMsg{release: release, err: err}
+	}
+}
+
+func startUpdateInstallCmd(updater UpdateService, release update.Release, progressCh chan update.Progress, doneCh chan updateFinishedMsg) tea.Cmd {
+	return func() tea.Msg {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			installed, err := updater.Install(ctx, release, runtime.GOOS, runtime.GOARCH, func(progress update.Progress) {
+				select {
+				case progressCh <- progress:
+				default:
+				}
+			})
+			doneCh <- updateFinishedMsg{version: installed, err: err}
+		}()
+		return waitForUpdate(progressCh, doneCh)
+	}
+}
+
+func waitForUpdateCmd(progressCh chan update.Progress, doneCh chan updateFinishedMsg) tea.Cmd {
+	if progressCh == nil || doneCh == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		return waitForUpdate(progressCh, doneCh)
+	}
+}
+
+func waitForUpdate(progressCh <-chan update.Progress, doneCh <-chan updateFinishedMsg) tea.Msg {
+	select {
+	case progress := <-progressCh:
+		return updateProgressMsg{progress: progress}
+	case finished := <-doneCh:
+		return finished
+	}
+}
+
 // --- Update helpers ---
+
+func (m model) updatePromptVisible() bool {
+	if m.updateRelease == nil || m.updatePhase != updateIdle || !m.config.CheckForUpdates {
+		return false
+	}
+	if m.width == 0 || m.height == 0 {
+		return false
+	}
+	return !m.help && !m.saving && !m.creatingCategory && !m.addingPodcast && !m.editingSetting && m.resumePrompt == nil
+}
+
+func (m model) updateDialogVisible() bool {
+	switch m.updatePhase {
+	case updateInstalling, updateInstalled, updateFailed:
+		return true
+	default:
+		return m.updatePromptVisible()
+	}
+}
+
+func (m model) updateUpdateDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	k := strings.ToLower(msg.String())
+	switch m.updatePhase {
+	case updateInstalling:
+		return m, nil
+	case updateInstalled:
+		if k == "enter" || k == "esc" || k == "q" {
+			m.closeUpdateDialog()
+		}
+		return m, nil
+	case updateFailed:
+		switch k {
+		case "r":
+			return m.beginUpdateInstall()
+		case "enter", "esc", "q":
+			m.closeUpdateDialog()
+		}
+		return m, nil
+	}
+
+	switch k {
+	case "enter", "y":
+		return m.beginUpdateInstall()
+	case "esc", "n", "l":
+		release := m.updateRelease
+		m.updateRelease = nil
+		m.updatePhase = updateIdle
+		if release != nil && m.updater != nil {
+			if err := m.updater.Dismiss(release.Tag); err != nil {
+				m.errMsg = err.Error()
+			}
+		}
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m model) beginUpdateInstall() (tea.Model, tea.Cmd) {
+	if m.updateRelease == nil || m.updater == nil {
+		return m, nil
+	}
+	release := *m.updateRelease
+	progressCh := make(chan update.Progress, 16)
+	doneCh := make(chan updateFinishedMsg, 1)
+	m.updatePhase = updateInstalling
+	m.updateProgress = update.Progress{Stage: update.StageDownloading}
+	m.updateProgressCh = progressCh
+	m.updateDoneCh = doneCh
+	m.updateErr = ""
+	m.updateVersion = ""
+	return m, startUpdateInstallCmd(m.updater, release, progressCh, doneCh)
+}
+
+func (m *model) closeUpdateDialog() {
+	m.updatePhase = updateIdle
+	m.updateRelease = nil
+	m.updateVersion = ""
+	m.updateErr = ""
+}
+
+func (m model) updateProgressText() string {
+	switch m.updateProgress.Stage {
+	case update.StageDownloading:
+		if m.updateProgress.Total > 0 {
+			percent := m.updateProgress.Downloaded * 100 / m.updateProgress.Total
+			return fmt.Sprintf("Downloading... %d%%", percent)
+		}
+		return "Downloading..."
+	case update.StageVerifying:
+		return "Verifying checksum..."
+	case update.StageInstalling:
+		return "Installing..."
+	default:
+		return "Preparing..."
+	}
+}
+
+func (m model) renderUpdateDialog() string {
+	var content string
+	switch m.updatePhase {
+	case updateInstalling:
+		content = ui.CategoryStyle.Render("Installing update") + "\n\n" +
+			m.updateProgressText()
+	case updateInstalled:
+		content = ui.CategoryStyle.Render("Update installed") + "\n\n" +
+			fmt.Sprintf("Zuelose %s has been installed.\nRestart zuelose to use the new version.", m.updateVersion) + "\n\n" +
+			ui.MutedStyle.Render("Enter: close")
+	case updateFailed:
+		content = ui.CategoryStyle.Render("Update failed") + "\n\n" +
+			m.updateErr + "\n\n" +
+			ui.MutedStyle.Render("r: retry  •  Enter / Esc: close")
+	default:
+		tag := ""
+		if m.updateRelease != nil {
+			tag = m.updateRelease.Tag
+		}
+		content = ui.CategoryStyle.Render("Update available") + "\n\n" +
+			fmt.Sprintf("Zuelose %s is available (current %s).", tag, version.String()) + "\n\n" +
+			"Enter / y      Install update\n" +
+			"Esc / n / l    Later\n"
+	}
+
+	box := lipgloss.NewStyle().
+		Background(ui.ColorSurface()).
+		Foreground(ui.ColorText()).
+		Padding(1, 2).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(ui.ColorPrimary()).
+		Width(m.width - 20)
+	return box.Render(content)
+}
 
 func (m model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	k := strings.ToLower(msg.String())
@@ -907,6 +1177,8 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m.cycleThemeMode()
 			case 6:
 				return m.cycleTheme()
+			case 7:
+				return m.toggleUpdateChecks()
 			}
 			return m, nil
 		case "esc":
@@ -1893,7 +2165,7 @@ func (m model) renderPodcastContinueListening(height, width int) string {
 }
 
 func (m model) settingsCount() int {
-	return 7
+	return 8
 }
 
 func (m model) renderSettings(height, width int) string {
@@ -1905,6 +2177,7 @@ func (m model) renderSettings(height, width int) string {
 		fmt.Sprintf("Podcast browser:   %s", m.config.PodcastBrowser),
 		fmt.Sprintf("Theme mode:        %s", m.config.ThemeMode),
 		fmt.Sprintf("Theme:             %s", m.config.Theme),
+		fmt.Sprintf("Check for updates: %s", onOff(m.config.CheckForUpdates)),
 	}
 	lines := []string{ui.CategoryStyle.Render("Settings"), ""}
 	for i, l := range labels {
@@ -2016,6 +2289,22 @@ func (m model) cycleTheme() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m model) toggleUpdateChecks() (tea.Model, tea.Cmd) {
+	m.config.CheckForUpdates = !m.config.CheckForUpdates
+	m.editingSetting = false
+	if err := store.SaveConfig(m.config); err != nil {
+		m.errMsg = err.Error()
+	}
+	return m, nil
+}
+
+func onOff(enabled bool) string {
+	if enabled {
+		return "on"
+	}
+	return "off"
+}
+
 func (m model) saveSettingValue() (tea.Model, tea.Cmd) {
 	val := strings.TrimSpace(m.settingInput.Value())
 	switch m.settingsCursor {
@@ -2054,6 +2343,7 @@ func (m model) renderSettingsDialog() string {
 		"API host",
 		"Default volume (0-100)",
 		"Refresh interval (minutes, min 5)",
+		"",
 		"",
 		"",
 		"",

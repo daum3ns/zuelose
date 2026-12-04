@@ -16,6 +16,7 @@ type Config struct {
 	PodcastBrowser         string `yaml:"podcast_browser"`
 	Theme                  string `yaml:"theme"`
 	ThemeMode              string `yaml:"theme_mode"`
+	CheckForUpdates        bool   `yaml:"check_for_updates"`
 }
 
 // DefaultConfig returns sensible defaults.
@@ -28,6 +29,7 @@ func DefaultConfig() Config {
 		PodcastBrowser:         "itunes",
 		Theme:                  "tokyo-night",
 		ThemeMode:              "dark",
+		CheckForUpdates:        true,
 	}
 }
 

@@ -31,29 +31,59 @@ make clean   # remove the binary
 
 ### Install
 
-Install to `/usr/local/bin` by default:
+`make install` installs to `~/.local/bin`, which lets Zuelose update itself without `sudo`:
 
 ```bash
-sudo make install
+make install
 ```
 
-For a user-local installation:
+If `~/.local/bin` is not on your `PATH`, add it:
 
 ```bash
-make install PREFIX="$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-`DESTDIR` is supported for staged package installs:
+Put that line in your shell profile (`~/.profile`, `~/.bashrc`, or `~/.zshrc`) to make it permanent.
+
+Alternatively, create a symlink in `/usr/local/bin` after installing:
+
+```bash
+sudo make link BINDIR="$HOME/.local/bin"
+```
+
+This links `/usr/local/bin/zuelose` to the user-local binary. Updates replace the real binary, and the symlink keeps working.
+
+For a system-wide installation:
+
+```bash
+sudo make install PREFIX=/usr/local
+```
+
+Do not run `sudo make install` without `PREFIX`; it would install into root's home directory.
+
+Self-updates replace the running executable in place, so the directory containing it must be writable by the user running Zuelose. A system-wide install in `/usr/local/bin` is usually root-owned; update it with `sudo zuelose update`, or reinstall manually.
+
+Remove the installed binary and a matching `make link` symlink with:
+
+```bash
+make uninstall
+```
+
+If the symlink is root-owned, remove it with:
+
+```bash
+sudo make uninstall BINDIR="$HOME/.local/bin"
+```
+
+### Packaging
+
+Packagers can stage an install under a temporary root:
 
 ```bash
 DESTDIR=/tmp/zuelose-package make install PREFIX=/usr/local
 ```
 
-Remove an installed binary with:
-
-```bash
-make uninstall PREFIX="$HOME/.local"
-```
+`DESTDIR` prepends a staging directory without changing the runtime path, so pass `PREFIX` explicitly. Zuelose does not ship distro packages; package-managed installs should disable `check_for_updates` and be updated through the package manager.
 
 ### Version
 
@@ -112,6 +142,21 @@ git push origin v1.2.3
 
 The release workflow fails if the tag is invalid or its changelog section is missing or empty.
 
+## Updates
+
+Release builds check GitHub for a newer stable release once per day on startup. Nothing is installed without confirmation: when an update is available, Zuelose shows the new version and asks whether to install it. Choosing **Later** postpones that version until a newer release appears.
+
+Automatic checks run only for stable release builds (`vX.Y.Z`) on Linux and macOS, amd64 and arm64. Local builds such as `v0.1.0-3-g5f020d3` or `dev` never replace themselves. Checks can be turned off in Settings or in the config file.
+
+```bash
+./zuelose update --check   # report whether an update is available, bypassing the cache
+./zuelose update           # check, then ask before installing
+```
+
+Downloads are verified against the release's `SHA256SUMS` before extraction, and the executable is replaced atomically. The previous binary remains in place if any step fails. Restart Zuelose after a successful update.
+
+Check results are cached for 24 hours under the platform user cache directory, for example `~/.cache/zuelose/update.json`.
+
 ## Continuous integration
 
 GitHub Actions builds and tests every push and pull request. Pull requests also run `govulncheck`. To run the same vulnerability scan locally:
@@ -133,6 +178,7 @@ podcast_refresh_interval: 60
 podcast_browser: itunes
 theme: tokyo-night
 theme_mode: dark
+check_for_updates: true
 ```
 
 Favourites, subscriptions, and episode progress are saved automatically in the same directory.
@@ -199,6 +245,14 @@ In the podcast preview, `Enter` plays the selected episode, `a` subscribes, `/` 
 |-----|--------|
 | `Enter` / `e` | Edit or cycle setting |
 | `Esc` | Focus sidebar |
+
+### Updates
+
+| Key | Action |
+|-----|--------|
+| `Enter` / `y` | Install the available update |
+| `r` | Retry a failed installation |
+| `Esc` / `n` / `l` | Postpone until a newer release |
 
 ## Dependencies
 
