@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-04.
 
 ### Added
 
@@ -41,4 +41,5 @@
 - Updated the Go toolchain and `golang.org/x/net` to versions addressing current vulnerability advisories.
 
 [Unreleased]: https://github.com/daum3ns/zuelose/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/daum3ns/zuelose/releases/tag/v0.1.0
+[0.2.0]: https://github.com/daum3ns/zuelose/releases/tag/v0.2.0
+[0.1.0]:      https://github.com/daum3ns/zuelose/releases/tag/v0.1.0
