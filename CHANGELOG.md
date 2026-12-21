@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.1] - 2026-12-21
+
+### Changed
+
+- Updated the Charmbracelet UI libraries, `gofeed`, `go-runewidth`, and `golang.org/x/mod`.
+
+### Security
+
+- Updated the Go toolchain to 1.26.12 to address `net/http` vulnerability advisories GO-2026-7049, GO-2026-7051, and GO-2026-7052.
+
 ## [0.2.0] - 2026-12-04.
 
 ### Added
@@ -40,6 +50,7 @@
 
 - Updated the Go toolchain and `golang.org/x/net` to versions addressing current vulnerability advisories.
 
-[Unreleased]: https://github.com/daum3ns/zuelose/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/daum3ns/zuelose/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/daum3ns/zuelose/releases/tag/v0.2.1
 [0.2.0]: https://github.com/daum3ns/zuelose/releases/tag/v0.2.0
 [0.1.0]:      https://github.com/daum3ns/zuelose/releases/tag/v0.1.0
